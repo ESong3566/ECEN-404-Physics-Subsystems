@@ -1,0 +1,86 @@
+from dataclasses import dataclass
+from pathlib import Path
+
+@dataclass
+class ExperimentConfig:
+    shot_name: str
+    csv_path: Path
+    time_col: str
+    voltage_col: str
+    xyce_circuit: str
+    diode_key: str
+    diode_instance: str   # "subckt" or "model"
+    bias: float
+    load: float
+    dose_rate: float
+    exposure: float
+    pulse_scale: float = 1.0
+    current_clip: float = 5e-3
+    invert_voltage: bool = True
+
+EXPERIMENTS = {
+    "shot27294": ExperimentConfig(
+        shot_name="shot27294",
+        csv_path=Path("/mnt/c/Users/esong/Desktop/TestDataFromSept2021/LFXR_Lovejoy_Sept2021_27294.csv"),
+        time_col="time1",
+        voltage_col="Diode",
+        xyce_circuit="shot27294.cir",
+        diode_key="MMSZ5226BT1G",
+        diode_instance="subckt",
+        bias=0.0,
+        load=81.3,
+        dose_rate=5.43e10,
+        exposure=43.6e-9,
+        pulse_scale=1.0,
+        current_clip=1,
+        invert_voltage = True,
+    ),
+    "shot27271": ExperimentConfig(
+        shot_name="shot27271",
+        csv_path=Path("/mnt/c/Users/esong/Desktop/TestDataFromSept2021/LFXR_Lovejoy_Sept2021_27271.csv"),
+        time_col="time1",
+        voltage_col="Diode",
+        xyce_circuit="shot27271.cir",
+        diode_key="SMAJ400A",
+        diode_instance="model",
+        bias=0.0,
+        load=1000000.0,
+        dose_rate=1.28e10,
+        exposure=40.8e-9,
+        pulse_scale=1.0,
+        current_clip=5,
+        invert_voltage = False,
+    ),
+    "shot27290": ExperimentConfig(
+        shot_name="shot27290",
+        csv_path=Path("/mnt/c/Users/esong/Desktop/TestDataFromSept2021/LFXR_Lovejoy_Sept2021_27290.csv"),
+        time_col="time1",
+        voltage_col="Diode",
+        xyce_circuit="shot27290.cir",
+        diode_key="MMSZ5226BT1G",
+        diode_instance="subckt",
+        bias=0.0,
+        load=81.3,
+        dose_rate=1.22e10,
+        exposure=39.6e-9,
+        pulse_scale=1.0,
+        current_clip=5,
+        invert_voltage = True,
+    ),
+    "shot27277": ExperimentConfig(
+        shot_name="shot27277",
+        csv_path=Path("/mnt/c/Users/esong/Desktop/TestDataFromSept2021/LFXR_Lovejoy_Sept2021_27277.csv"),
+        time_col="time1",
+        voltage_col="Diode",
+        xyce_circuit="shot27277.cir",
+        diode_key="SMAJ400A",
+        diode_instance="subckt",
+        bias=0.0,
+        load=81.3,
+        dose_rate=1.06e10,
+        exposure=41.1e-9,
+        pulse_scale=1.0,
+        current_clip=5,
+        invert_voltage = True,
+    )
+}
