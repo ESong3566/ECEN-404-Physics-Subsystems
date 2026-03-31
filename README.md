@@ -1,1 +1,3 @@
-# Capstone_PINN
+# Capstone PINN
+
+The database for my entire PINN Model for my capstone.
