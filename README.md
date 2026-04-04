@@ -2,7 +2,7 @@
 
 The database for my entire PINN Model for my capstone.
 
-Hybrid PINN Model that takes in data and tries to learn physics constraints from it to create a proper Xyce behavioral model.
+Hybrid PINN Model that takes in data and tries to learn physics constraints from it to create a proper Xyce behavioral model. The model is supposed to only model the first peak, since some experiments show oscillations.
 
 Before running, make sure to setup the environment
 <Add this later>
@@ -10,6 +10,8 @@ Before running, make sure to setup the environment
 To run the model, do the following commands:
 python3 train_pinn.py shot<experiment number>
 python3 mainsystem.py shot<experiment number>
+
+The main issue right now is scaling. The model is able to predict that a peak happens, but is unable to scale the peak properly, which is why in currentsource.py, there is a scaling factor. This factor should not be here, and is only temporary before fixing the issue.
 
 Currently it only works on 4 datasets (27271, 27290, 27291, and 27294). Other datasets had some issues to them: too many datapoints (think more than 100k), very random and noisy, and unclear pulse. I found these 4 to be the most predictable.
 
