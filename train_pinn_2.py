@@ -21,10 +21,10 @@ DIODE_MAP = {
     "CSD01060": 2,
 }
 
-LAMBDA_PDE = 0.0
-LAMBDA_BC = 0.0
-LAMBDA_IC = 0.0
-LAMBDA_ZERO = 0.05
+LAMBDA_PDE = 0.2
+LAMBDA_BC = 0.5
+LAMBDA_IC = 0.25
+LAMBDA_ZERO = 0.7
 
 N_COLLOC = 512
 N_BC = 128
@@ -139,16 +139,28 @@ def train(shot: str = "shot27294") -> None:
         optimizer.zero_grad()
 
         # supervised current fit
-        i_pred = model.prompt_only_current(
+        parts = predict_parts(
             data["t_t"],
+            data["bias_t"],
+            data["load_t"],
             data["dose_t"],
             data["expo_t"],
             data["diode_oh"],
         )
 
-        prompt_mean = i_pred.abs().mean().item()
-        prompt_peak = i_pred.abs().max().item()
-        print(f"Prompt Mean {prompt_mean:4e} | Prompt Peak {prompt_peak:4e}")
+        i_pred = parts["total"]
+
+        prompt_mean = parts["prompt"].abs().mean().item()
+        delay_p_mean = parts["delay_p"].abs().mean().item()
+        delay_n_mean = parts["delay_n"].abs().mean().item()
+        total_mean = parts["total"].abs().mean().item()
+
+        print(
+            f"Prompt Mean {prompt_mean:4e} | "
+            f"Delay P Mean {delay_p_mean:4e} | "
+            f"Delay N Mean {delay_n_mean:4e} | "
+            f"Total Mean {total_mean:4e}"
+        )
 
         loss_data = weighted_peak_mse(i_pred, data["i_target_t"])
 
@@ -200,16 +212,25 @@ def train(shot: str = "shot27294") -> None:
         zero_dose = torch.zeros_like(data["dose_t"])
         zero_expo = torch.zeros_like(data["expo_t"])
 
-        i_zero = model.prompt_only_current(
+        i_zero = i_hat(
             data["t_t"],
+            data["bias_t"],
+            data["load_t"],
             zero_dose,
             zero_expo,
             data["diode_oh"],
         )
 
-        loss_zero = torch.mean(i_zero**2)
+        loss_zero = torch.mean((i_zero * 1e3) ** 2)
 
-        loss = loss_data + LAMBDA_ZERO * loss_zero
+        # loss = (1 - LAMBDA_ZERO) * loss_data + LAMBDA_ZERO * loss_zero
+        loss = (
+            (1 - LAMBDA_ZERO) * loss_data
+            + LAMBDA_PDE * loss_pde
+            + LAMBDA_BC * loss_bc
+            + LAMBDA_IC * loss_ic
+            + LAMBDA_ZERO * loss_zero
+        )
 
         loss.backward()
         grad_prompt = model.log_prompt_scale.grad

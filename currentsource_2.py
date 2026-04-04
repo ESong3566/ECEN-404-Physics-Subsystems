@@ -8,13 +8,18 @@ import pandas as pd
 import torch
 from matplotlib.ticker import EngFormatter, MaxNLocator
 
-from diodePINN_2 import load_model, model
+from diodePINN_2 import i_hat, load_model, model
 from experiment_config import EXPERIMENTS
 
 USE_EXPORT_BLEND = False
 ALPHA_BLEND = 0.1
 SMOOTH_WINDOW = 21
-ARBITRARY_SCALE = 10
+ARBITRARY_SCALE = -0.005
+# 27294 scale is -0.03
+# 27290 scale is -0.0025
+
+# 27271 scale is -1.5 and time offset is 3.2 microsecond
+# 27291 scale is -0.005
 TIME_OFFSET = 200e-9
 
 def moving_average(x, window=11):
@@ -53,13 +58,22 @@ def main(shot="shot27294"):
     load_model(f"diode_pinn_true_{shot}.pt", map_location="cpu")
     model.eval()
 
-    with torch.no_grad():
-        i_model = model.prompt_only_current(
+    with torch.enable_grad():
+        i_model = i_hat(
             t_t,
+            bias_t,
+            load_t,
             dose_t,
             expo_t,
             diode_oh
-        ).cpu().numpy().reshape(-1)
+        ).detach().cpu().numpy().reshape(-1)
+    #with torch.no_grad():
+    #    i_model = model.prompt_only_current(
+    #        t_t,
+    #        dose_t,
+    #        expo_t,
+    #        diode_oh
+    #    ).cpu().numpy().reshape(-1)
 
     i_model = np.clip(i_model, -cfg.current_clip, cfg.current_clip)
 

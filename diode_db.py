@@ -6,7 +6,6 @@ class DiodeSPICEParameters:
     name: str
     Is: float
     N: float
-    # Add the new SPICE parameters here!
     Rs: float = 0.0
     Cjo: float = 0.0
     Vj: float = 0.7
