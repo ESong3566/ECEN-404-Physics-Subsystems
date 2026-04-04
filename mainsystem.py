@@ -2,7 +2,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-import currentsource_2
+import currentsource
 import xycecompare
 from experiment_config import EXPERIMENTS
 
@@ -12,7 +12,7 @@ def main():
     cfg = EXPERIMENTS[shot]
 
     # 1. Generate pulse.txt from the learned radiation-source model
-    currentsource_2.main(shot)
+    currentsource.main(shot)
 
     # 2. Run Xyce
     xyce_exe = Path("/mnt/c/Program Files/XyceNF_7.10/bin/xyce.exe")
