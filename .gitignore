@@ -1,0 +1,9 @@
+references/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+runs/
+artifacts/
+results/
+images/

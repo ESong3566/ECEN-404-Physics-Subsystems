@@ -1,0 +1,16 @@
+
+.lib 3Diodes.lib normal
+
+XD1 TRIG 0 MMSZ5226BT1G
+
+RLOAD TRIG 0 1000000
+
+IDR 0 TRIG PWL FILE "pulse.txt"
+
+.tran 1e-9 6e-6
+
+.print tran V(TRIG) I(IDR)
+
+.options timeint method=gear ;reltol=1e-4
+
+.end
