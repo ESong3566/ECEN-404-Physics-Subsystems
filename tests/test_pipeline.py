@@ -25,12 +25,12 @@ class PipelineTests(unittest.TestCase):
         for k in range(3):
             t=np.linspace(-1e-7,6e-7,71+k)
             bias=-5.25 if k==1 else 0.
-            v=.03+.01*bias + .015*(k+1)*np.where(t>0,np.exp(-np.maximum(t,0)/1e-7),0.)
+            v=.03+.01*bias + (1. if bias else -1.)*.015*(k+1)*np.where(t>0,np.exp(-np.maximum(t,0)/1e-7),0.)
             path=self.root/f'shot{k}.csv'
             np.savetxt(path,np.column_stack([t,v]),delimiter=',',header='time,Diode',comments='')
             self.shots.append(Shot(f'shot{k}','SMAJ400A',path,'time','Diode',1e8*(k+1),4e-8,bias,81.3))
         self.config=RunConfig(epochs=2,samples_per_shot=12,collocation_per_shot=6,checkpoint_every=1,
-                              model={'hidden':6,'depth':1}).validate()
+                              model={'hidden':6,'depth':1},calibrate_observation=True).validate()
 
     def tearDown(self): self.tmp.cleanup()
 
@@ -53,6 +53,9 @@ class PipelineTests(unittest.TestCase):
         cpa,cpb=load_checkpoint(a/'checkpoint.pt'),load_checkpoint(b/'checkpoint.pt')
         self.assertEqual(cpa['model_sha256'],cpb['model_sha256'])
         self.assertEqual(cpa['preprocessing'],cpb['preprocessing'])
+        self.assertEqual(cpa['source_calibration'],cpb['source_calibration'])
+        signs={v['bias_v']:v['sign'] for v in cpa['source_calibration']['bias_groups']}
+        self.assertEqual(signs,{0.:-1.,-5.25:1.})
         for key,value in cpa['model_state'].items():
             torch.testing.assert_close(value,cpb['model_state'][key],rtol=0,atol=0)
         for key in ('time_s','current_a','baseline_a'):

@@ -1,6 +1,6 @@
 """Whole-shot LOOCV with an explicit prediction freeze before response access."""
 from __future__ import annotations
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 import hashlib
@@ -121,6 +121,7 @@ class RunConfig:
     checkpoint_every:int=10
     prediction_grid_points:int=4096
     baseline_template_points:int=2048
+    calibrate_observation:bool=False
     threads:int=1
     model:dict=None
     study_notes:str='Fixed settings; last-epoch checkpoint.'
@@ -152,7 +153,9 @@ def semantic_model_hash(checkpoint):
     for key,tensor in sorted(checkpoint['model_state'].items()):
         a=tensor.detach().cpu().contiguous().numpy()
         h.update(key.encode());h.update(str(a.dtype).encode());h.update(str(a.shape).encode());h.update(a.tobytes())
-    for key in ('model_config','preprocessing','training_shots','training_file_sha256','baseline','feature_names'):
+    keys=['model_config','preprocessing','training_shots','training_file_sha256','baseline','feature_names']
+    if 'source_calibration' in checkpoint: keys.append('source_calibration')
+    for key in keys:
         h.update(json.dumps(checkpoint[key],sort_keys=True,allow_nan=False).encode())
     return h.hexdigest()
 
@@ -180,6 +183,13 @@ def model_from_checkpoint(checkpoint):
     return model
 
 
+def observation_sign(conditions, calibration):
+    for group in calibration.get('bias_groups',[]):
+        if conditions['bias_v']==group['bias_v']:
+            return float(group['sign'])
+    return float(calibration.get('fallback_sign',1.))
+
+
 def predict_checkpoint(checkpoint, time_s=None, conditions=None):
     if isinstance(checkpoint,(str,Path)): checkpoint=load_checkpoint(checkpoint)
     t=np.asarray(checkpoint['requested_time_s'] if time_s is None else time_s,dtype=float)
@@ -192,7 +202,7 @@ def predict_checkpoint(checkpoint, time_s=None, conditions=None):
         for block in np.array_split(t,max(1,math.ceil(len(t)/1024))):
             args=tensor_inputs(block,c,checkpoint['preprocessing'])
             values.append(model(*args).detach().cpu().numpy().reshape(-1))
-    prediction=np.concatenate(values)
+    prediction=np.concatenate(values)*observation_sign(c,checkpoint.get('source_calibration',{}))
     if not np.isfinite(prediction).all(): raise FloatingPointError('Checkpoint inference returned nonfinite current')
     return t,prediction,predict_baseline(checkpoint['baseline'],t,dose_rate_rad_s=c['dose_rate_rad_s'],exposure_s=c['exposure_s'],load_ohm=c['load_ohm'],bias_v=c['bias_v'])
 
@@ -241,6 +251,7 @@ def train_fold(shots, heldout_id, config, fold_dir, *, root=PROJECT_ROOT, resume
     model=RadiationPINN(model_config,feature_dim=len(FEATURE_NAMES)).double()
     optimizer=torch.optim.Adam(model.parameters(),lr=config.learning_rate)
     history=[];start_epoch=0
+    calibration={'method':'fixed positive orientation; physical-area prior','fallback_sign':1.,'bias_groups':[]}
     latest=fold/'latest.pt'
     if latest.exists() and not resume:
         raise FileExistsError(f'{latest} exists; use --resume or choose a new study name')
@@ -252,7 +263,11 @@ def train_fold(shots, heldout_id, config, fold_dir, *, root=PROJECT_ROOT, resume
             raise ValueError('Cannot resume: training implementation source changed')
         if previous['run_config']!=asdict(config) or previous['training_file_sha256']!=training_hashes or previous['training_conditions']!=[known_shot(s) for s in train] or previous['preprocessing']!=preprocessing or previous['heldout_conditions']!=known_shot(heldout) or not np.array_equal(previous['requested_time_s'],requested):
             raise ValueError('Cannot resume: run settings, training data/conditions/preprocessing, or known held-out inputs changed')
+        model_config=ModelConfig.from_dict(previous['model_config'])
+        model=RadiationPINN(model_config,feature_dim=len(FEATURE_NAMES)).double()
+        optimizer=torch.optim.Adam(model.parameters(),lr=config.learning_rate)
         model.load_state_dict(previous['model_state']);optimizer.load_state_dict(previous['optimizer_state'])
+        calibration=previous.get('source_calibration',calibration)
         torch.set_rng_state(previous['torch_rng_state']);start_epoch=previous['completed_epochs'];history=previous['history']
     centered_responses=[(t,v-voltage_reference(known_shot(s),preprocessing)) for s,(t,v) in zip(train,responses)]
     baseline=fit_baseline(train,centered_responses,max_points=config.baseline_template_points)
@@ -264,14 +279,35 @@ def train_fold(shots, heldout_id, config, fold_dir, *, root=PROJECT_ROOT, resume
         target=torch.tensor(proxy_current(shot,v[idx],preprocessing),dtype=torch.float64).reshape(-1,1)
         tensors.append((shot,args,target,max(float(t[-1]),5*shot.exposure_s)))
     if start_epoch == 0:
-        # Training-only bounded least-squares initialization of the effective area.
-        numerator=0.;denominator=0.
+        # Fixed algorithm, fitted independently from each fold's TRAINING responses.
+        projections=[]
         for shot,args,target,_ in tensors:
-            p=model(*args).detach()
+            predicted=model(*args).detach()
             scale=preprocessing['training_current_rms_A'][shot.shot_id]
-            numerator+=float(torch.mean(p*target))/scale**2
-            denominator+=float(torch.mean(p*p))/scale**2
+            projections.append((shot,float(torch.mean(predicted*target))/scale**2,
+                                float(torch.mean(predicted*predicted))/scale**2))
+        if config.calibrate_observation:
+            groups=[]
+            for bias in sorted({s.bias_v for s in train}):
+                selected=[(shot,dot,norm) for shot,dot,norm in projections if shot.bias_v==bias]
+                dot=sum(row[1] for row in selected)
+                groups.append({'bias_v':bias,'sign':1. if dot>=0 else -1.,
+                               'training_shots':[row[0].shot_id for row in selected],
+                               'weighted_kernel_projection':dot})
+            global_dot=sum(row[1] for row in projections)
+            calibration={'method':'Training-only initial-kernel least-squares polarity by known bias, with shared empirical effective-area calibration',
+                         'fallback_sign':1. if global_dot>=0 else -1.,'bias_groups':groups,
+                         'interpretation':'Empirical observation/source-candidate direction, not calibrated instrumentation or established device geometry.'}
+        numerator=sum(dot*observation_sign(known_shot(shot),calibration) for shot,dot,norm in projections)
+        denominator=sum(norm for shot,dot,norm in projections)
         area=float(model.area_cm2.detach())*max(numerator/max(denominator,1e-300),0.)
+        if config.calibrate_observation:
+            lower=max(1e-16,min(model_config.area_min_cm2,area/100.))
+            model_config=replace(model_config,area_min_cm2=lower)
+            model.config=model_config
+            calibration['initial_least_squares_area_cm2']=area
+            calibration['area_lower_bound_rule']='max(1e-16 cm2, min(configured prior minimum, training least-squares area/100))'
+            calibration['effective_area_min_cm2']=lower
         c=model_config
         low,high=c.area_min_cm2,c.area_max_cm2
         fraction=np.clip(math.log(max(area,low)/low)/math.log(high/low),.01,.99)
@@ -281,7 +317,7 @@ def train_fold(shots, heldout_id, config, fold_dir, *, root=PROJECT_ROOT, resume
         cp={'format_version':1,'model_state':model.state_dict(),'optimizer_state':optimizer.state_dict(),
             'torch_rng_state':torch.get_rng_state(),'completed_epochs':epoch,'history':history,
             'model_config':model_config.to_dict(),'run_config':asdict(config),'feature_names':FEATURE_NAMES,
-            'preprocessing':preprocessing,'training_shots':[s.shot_id for s in train],
+            'preprocessing':preprocessing,'source_calibration':calibration,'training_shots':[s.shot_id for s in train],
             'training_conditions':[known_shot(s) for s in train],'training_file_sha256':training_hashes,
             'heldout_conditions':known_shot(heldout),'requested_time_s':requested.tolist(),'baseline':baseline,
             'prediction_grid':{'original_distinct_times':len(full_requested),'exported_times':len(requested),'method':'time-only bounded sampling: uniform record + linear pulse + logarithmic tail; full endpoints retained'},
@@ -296,7 +332,7 @@ def train_fold(shots, heldout_id, config, fold_dir, *, root=PROJECT_ROOT, resume
         optimizer.zero_grad(set_to_none=True)
         losses=[];pdes=[]
         for shot,args,target,tmax in tensors:
-            pred=model(*args)
+            pred=model(*args)*observation_sign(known_shot(shot),calibration)
             scale=preprocessing['training_current_rms_A'][shot.shot_id]
             losses.append(torch.mean(((pred-target)/scale)**2))
             n=config.collocation_per_shot
@@ -325,7 +361,7 @@ def train_fold(shots, heldout_id, config, fold_dir, *, root=PROJECT_ROOT, resume
     t,pred,base=predict_checkpoint(checkpoint)
     np.savez(fold/'prediction.npz',time_s=t,current_a=pred,baseline_a=base)
     np.savetxt(fold/'prediction.csv',np.column_stack([t,pred,base]),delimiter=',',header='physical_time_s,pinn_current_A,baseline_current_A',comments='')
-    pwl=export_pwl(t,pred,fold/'pulse.txt',metadata={'shot_id':heldout_id,'model_sha256':checkpoint['model_sha256'],'source_current_assumption':checkpoint['target_assumption']},repository_root=Path(root))
+    pwl=export_pwl(t,pred,fold/'pulse.txt',metadata={'shot_id':heldout_id,'model_sha256':checkpoint['model_sha256'],'source_current_assumption':checkpoint['target_assumption'],'observation_sign':observation_sign(known_shot(heldout),calibration),'source_direction_calibration':calibration['method']},repository_root=Path(root))
     prepare_circuit(fold,load_ohm=heldout.load_ohm,bias_v=heldout.bias_v,diode=heldout.diode,repository_root=Path(root))
     freeze={'status':'prediction_frozen_before_heldout_response_access','heldout_id':heldout_id,
             'frozen_at_utc':datetime.now(timezone.utc).isoformat(),'model_sha256':checkpoint['model_sha256'],
@@ -360,7 +396,7 @@ def evaluate_fold(fold, shot, *, images_dir=None):
     y=proxy_current(shot,v,checkpoint['preprocessing'])
     provenance=getattr(shot,'provenance',{})
     timing=bool(getattr(shot,'trigger_verified',False))
-    metrics={'shot_id':shot.shot_id,'training_shots':frozen['training_shots'],'diode':shot.diode,
+    metrics={'shot_id':shot.shot_id,'training_shots':frozen['training_shots'],'diode':shot.diode,'load_ohm':shot.load_ohm,'bias_v':shot.bias_v,
              'target':'load-current proxy: instrument-polarity (V - training-fitted DC reference)/R, A',
              'training_fitted_voltage_reference_V':reference,'evaluated_after_prediction_freeze':True,
              'response_file_sha256_after_freeze':sha256(shot.csv_path),
@@ -379,8 +415,12 @@ def summarize_study(study_dir, shots, *, images_dir=None):
         fold=study/shot.shot_id
         if (fold/'frozen.json').exists(): folds.append(evaluate_fold(fold,shot,images_dir=images_dir))
     if not folds: raise ValueError(f'No completed frozen folds under {study}')
+    strata=[]
+    for bias,load in sorted({(f['bias_v'],f['load_ohm']) for f in folds}):
+        subset=[f for f in folds if f['bias_v']==bias and f['load_ohm']==load]
+        strata.append({'bias_v':bias,'load_ohm':load,'fold_count':len(subset),'aggregate':aggregate_metrics(subset)})
     summary={'diode':shots[0].diode,'protocol':'whole-shot within-diode LOOCV','folds':folds,
-             'aggregate':aggregate_metrics(folds),'completed_folds':len(folds),'eligible_folds':len(shots),
+             'aggregate':aggregate_metrics(folds),'condition_strata':strata,'completed_folds':len(folds),'eligible_folds':len(shots),
              'complete':len(folds)==len(shots),'metric_definitions':{
                  'mae_rmse':'Unweighted arithmetic mean over all finite paired evaluation samples.',
                  'nrmse_range':'RMSE / (max(measured)-min(measured)); null when denominator <= max(1e-12 A, 1e-12*peak_A).',

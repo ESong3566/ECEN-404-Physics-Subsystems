@@ -230,3 +230,12 @@ target, not validation against experimental data. The root report must report
 actual LOOCV residual and waveform losses separately. Circuit voltage comparison
 is still needed: measured `V/load` is a load-current estimate and is not proven
 equal to this parallel radiation-source current.
+
+
+## Exploratory observation calibration after the initial smoke run
+
+The uncalibrated smoke study is preserved. A training-only audit found different waveform polarities by known bias and a prompt-current lower bound incompatible with the training load-current proxy. The full study uses a fixed, fold-local calibration algorithm: weighted least-squares projection of the initial positive current kernel onto training targets selects one empirical sign per known bias group. An unseen bias uses the training-global sign. The analytic shared effective-area initializer uses the signed training projections. Its lower bound is `max(1e-16 cm², min(configured_minimum, training_area/100))`; the upper bound stays fixed. Checkpoints persist all signs, fitting-shot IDs, fitted area, actual bounds and configuration. No held-out response determines these values.
+
+This parameter is an empirical response amplitude, not a measured die area. The signed export is only a candidate parallel current source. The large load-dependent differences between load current and source current, and bipolar measured responses, remain unresolved. The corrected study is exploratory, not an untouched preregistered experiment.
+
+Data loss is the equal-shot mean of squared errors normalized by each training shot's own full-record current RMS. PDE residuals are divided by known dose/dose-reference so the loss is relative to each shot's plateau generation. A deterministic training-only DC voltage reference is fitted by OLS of pre-trigger medians against known bias, with a constant-reference fallback when rank deficient.

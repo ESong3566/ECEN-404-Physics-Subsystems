@@ -9,5 +9,6 @@
   "checkpoint_every": 25,
   "threads": 1,
   "model": {},
-  "study_notes": "Fixed before any held-out scoring. Budget revised for 21 verified eligible shots. Deterministic CPU; fixed final epoch; no held-out model selection."
+  "study_notes": "Exploratory bounded study after TRAINING-only smoke diagnostics exposed polarity and area-bound mismatch. Every polarity/DC/area calibration is re-fitted exclusively within each fold; no held-out score chooses settings.",
+  "calibrate_observation": true
 }
