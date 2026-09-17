@@ -1,0 +1,13 @@
+{
+  "seed": 1729,
+  "epochs": 100,
+  "learning_rate": 0.001,
+  "samples_per_shot": 128,
+  "collocation_per_shot": 32,
+  "physics_weight": 0.1,
+  "grad_clip": 10.0,
+  "checkpoint_every": 25,
+  "threads": 1,
+  "model": {},
+  "study_notes": "Fixed before any held-out scoring. Budget revised for 21 verified eligible shots. Deterministic CPU; fixed final epoch; no held-out model selection."
+}

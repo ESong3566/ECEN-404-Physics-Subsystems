@@ -7,3 +7,14 @@ runs/
 artifacts/
 results/
 images/
+
+# Existing protected data and legacy collections remain local and read-only.
+data/
+oldPINN/
+unused/
+BruteForceResults/
+xyce/*.prn
+xyce/*.png
+xyce/pulse.txt
+
+.venv-loocv/

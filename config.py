@@ -1,6 +1,7 @@
+"""Repository-local circuit locations; executable selection is runtime-only."""
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-XYCE_DIR = PROJECT_ROOT / "xyce"
-
-XYCE_EXE = Path("/mnt/c/Program Files/XyceNF_7.10/bin/xyce.exe")
+NETLIST_DIR = PROJECT_ROOT / "netlists"
+XYCE_DIR = NETLIST_DIR
+# Use --xyce-exe, XYCE_EXE, or safe discovery. No installation is project-owned.
