@@ -1,0 +1,2 @@
+# Preserve the audited export bytes and hashes on every checkout.
+results/final_project_record_20261201/** -text
